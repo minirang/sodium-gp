@@ -110,8 +110,8 @@ export class Car {
         if (hl > 0.25) { this.fwd.x = fw.x / hl; this.fwd.z = fw.z / hl; this.yaw = Math.atan2(-this.fwd.z, this.fwd.x); }
         const speed = Math.hypot(b.velocity.x, b.velocity.z);
         this.kmh = speed * 3.6; this.shiftT = Math.max(0, this.shiftT - dt);
-        // 핸드브레이크: 당기면 빠르게 걸리고, 놓으면 뒷바퀴 그립이 0.25초 정도에 걸쳐 자연스럽게 돌아온다
-        this.hb += clamp((inp.hand ? 1 : 0) - this.hb, -dt * 4, dt * 12);
+        // 핸드브레이크: 당기면 빠르게 걸리고, 놓으면 0.1초 안에 뒷바퀴 그립이 돌아온다 (늦게 풀리면 놓은 뒤에도 계속 돌아 조향이 먹통처럼 느껴진다)
+        this.hb += clamp((inp.hand ? 1 : 0) - this.hb, -dt * 10, dt * 12);
         this.wallT = Math.max(0, this.wallT - dt);
         this.slide = this.kmh > 15 ? clamp(Math.abs(vlat) / 4 + this.hb * 0.45, 0, 1) : 0;
 
@@ -166,18 +166,23 @@ export class Car {
         let target = drv;
         const w = b.angularVelocity;
         // 핸들을 꺾은 채 핸드브레이크를 당기면 뒤가 흐르기 시작하도록 회전을 살짝 거든다
-        if (hb > 0.05 && a > 7 && Math.abs(inp.steer) > 0.1) b.torque.y += -inp.steer * hb * sp.mass * 1.1 * clamp((a - 7) / 15, 0, 1) * clamp(1 - Math.abs(vlat) / (a * 0.45), 0, 1); // 이미 충분히 돌았으면 더 거들지 않음
+        // 당기고 있는 동안에만, 그리고 지금 도는 방향과 같은 쪽으로 꺾을 때만 거든다
+        if (inp.hand && hb > 0.05 && a > 7 && Math.abs(inp.steer) > 0.1 && drv * w.y >= -0.05) b.torque.y += -inp.steer * hb * sp.mass * 1.1 * clamp((a - 7) / 15, 0, 1) * clamp(1 - Math.abs(vlat) / (a * 0.45), 0, 1); // 이미 충분히 돌았으면 더 거들지 않음
         // 드리프트 중(핸드브레이크)이나 벽에 부딪힌 직후에는 개입하지 않는다
-        if (inp.assist > 0 && a > 8 && hb < 0.2 && !this.wallT) {
+        if (inp.assist > 0 && a > 8 && !inp.hand && !this.wallT) {
             // 운전자가 의도한 회전(핸들 입력 기준)보다 차가 크게 돌 때만 카운터 스티어 + 요 안정화.
             // 보조 장치가 만든 조향을 기준으로 삼으면 스스로를 계속 증폭시키므로 반드시 입력 조향을 기준으로 한다
-            const cmd = (fs * Math.tan(drv)) / WB, over = w.y - cmd;
-            if (Math.abs(over) > 0.35 && over * w.y > 0) {
+            // 지금 도는 방향과 반대로 꺾는 중(카운터·핸드 후 방향 전환)이면 더 일찍, 더 강하게 운전자 뜻을 따른다
+            const cmd = (fs * Math.tan(drv)) / WB, over = w.y - cmd, opp = drv * w.y < -0.002 && Math.abs(inp.steer) > 0.3;
+            const dz = opp ? 0.1 : 0.35;
+            if (Math.abs(over) > dz && over * w.y > 0) {
                 target -= clamp(over * 0.12, -0.12, 0.12);
-                b.torque.y -= (over - Math.sign(over) * 0.35) * sp.mass * 1.8 * (inp.assist > 1 ? 4 : 2.5);
+                b.torque.y -= (over - Math.sign(over) * dz) * sp.mass * 1.8 * (inp.assist > 1 ? 4 : 2.5) * (opp ? 1.7 : 1);
             }
         }
-        this.delta += clamp(target - this.delta, -3.2 * dt, 3.2 * dt);
+        // 반대쪽으로 꺾을 때(카운터·방향 전환)는 앞바퀴가 더 빨리 따라온다
+        const rate = (target - this.delta) * this.delta < 0 ? 6 : 3.2;
+        this.delta += clamp(target - this.delta, -rate * dt, rate * dt);
         v.setSteeringValue(this.delta, 0); v.setSteeringValue(this.delta, 1);
         this.steerIn = inp.rawSteer ?? inp.steer;
     }
