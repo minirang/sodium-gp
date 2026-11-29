@@ -68,7 +68,8 @@ export class Car {
 
     vmax(g) { return (this.spec.top * RATIO[5]) / RATIO[g - 1]; }
     // 속도에 따른 최대 조향각: 고속에서 과도한 조향을 막되 한계 주행은 가능하게
-    maxSteer(a) { return Math.min(0.5, (WB * 13) / Math.max(a * a, 1) + 0.03); }
+    // 고속에서도 꺾은 만큼 돌도록 조향 한계를 조금 넓혔다
+    maxSteer(a) { return Math.min(0.5, (WB * 15) / Math.max(a * a, 1) + 0.042); }
 
     place({ pos, yaw }) {
         const b = this.body;
@@ -181,7 +182,7 @@ export class Car {
             }
         }
         // 반대쪽으로 꺾을 때(카운터·방향 전환)는 앞바퀴가 더 빨리 따라온다
-        const rate = (target - this.delta) * this.delta < 0 ? 6 : 3.2;
+        const rate = (target - this.delta) * this.delta < 0 ? 7 : 5; // 앞바퀴가 입력을 더 빨리 따라간다
         this.delta += clamp(target - this.delta, -rate * dt, rate * dt);
         v.setSteeringValue(this.delta, 0); v.setSteeringValue(this.delta, 1);
         this.steerIn = inp.rawSteer ?? inp.steer;

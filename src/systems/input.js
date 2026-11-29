@@ -69,9 +69,9 @@ export class Input {
             this.steer += clamp(target - this.steer, -rate * dt, rate * dt);
         }
         const gas = (k.has('ArrowUp') || k.has('KeyW') ? 1 : 0) || this.hold.thr || gt;
-        this.thr += clamp(gas - this.thr, -dt * 8, dt * 5);
+        this.thr += clamp(gas - this.thr, -dt * 10, dt * 7);
         const stop = (k.has('ArrowDown') || k.has('KeyS') ? 1 : 0) || this.hold.brk || gb;
-        this.brk += clamp(stop - this.brk, -dt * 12, dt * 7); // 브레이크도 순간적으로 꽉 밟히지 않게 짧게 램프
+        this.brk += clamp(stop - this.brk, -dt * 14, dt * 10); // 브레이크도 순간적으로 꽉 밟히지 않게 짧게 램프
         this.wheelEl.firstElementChild.style.transform = `rotate(${this.steer * 126}deg)`;
         return {
             steer: this.steer, rawSteer: this.steer, thr: this.thr,
