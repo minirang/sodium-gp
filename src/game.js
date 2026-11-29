@@ -211,7 +211,7 @@ export class Game {
 
     go() {
         this.mode = 'race'; this.time = 0; this.player.hold = false;
-        this.hud.setLights(0); this.sound.beep(880, 0.5); this.hud.e.count.textContent = 'GO';
+        this.hud.setLights(0); this.hud.showLights(false); this.sound.beep(880, 0.5); this.hud.e.count.textContent = 'GO';
         this.later(() => { this.hud.e.count.textContent = ''; }, 900);
     }
 

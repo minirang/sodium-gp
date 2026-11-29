@@ -14,12 +14,14 @@ export class Hud {
     // 값이 바뀔 때만 DOM을 갱신한다
     set(k, text) { if (this.v[k] !== text) { this.v[k] = text; this.e[k].textContent = text; } }
     show(v) { this.e.hud.classList.toggle('hidden', !v); document.body.classList.toggle('racing', v); }
+    // 출발 신호등: 레이스가 시작되면 숨기고, 다음 카운트다운 때 다시 보여준다
+    showLights(v) { this.e.lights.style.display = v ? '' : 'none'; }
     setLights(n) { [...this.e.lights.children].forEach((el, i) => el.classList.toggle('on', i < n)); }
     flash(text, good) {
         const f = this.e.flash; f.textContent = text; f.className = good ? 'good' : ''; clearTimeout(this.ft);
         this.ft = setTimeout(() => { f.textContent = ''; }, 4000);
     }
-    clear() { clearTimeout(this.ft); this.e.flash.textContent = ''; this.e.count.textContent = ''; this.v = {}; this.setLights(0); }
+    clear() { clearTimeout(this.ft); this.e.flash.textContent = ''; this.e.count.textContent = ''; this.v = {}; this.setLights(0); this.showLights(true); }
 
     setMap(S) {
         const xs = S.map((s) => s.p.x), zs = S.map((s) => s.p.z), x0 = Math.min(...xs), z0 = Math.min(...zs), k = 140 / Math.max(Math.max(...xs) - x0, Math.max(...zs) - z0);
