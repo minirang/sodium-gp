@@ -44,8 +44,15 @@ export class CamRig {
 
         // 충돌 흔들림(감쇠 사인파) + 고속 노면 진동
         this.shake = Math.max(0, this.shake - dt * 2.2);
-        const vib = c.contacts > 2 ? far * far * (inside ? 0.004 : 0.006) : 0, s = this.shake * 0.12 + vib, t = this.t * 55;
-        if (s > 0) { cam.position.x += Math.sin(t) * s; cam.position.y += Math.sin(t * 1.37 + 1) * s; cam.position.z += Math.sin(t * 0.91 + 2) * s; }
+        const t = this.t * 55;
+        if (inside) {
+            // 실내 시점: 위치를 흔들면 바로 앞의 실내가 화면을 가로지르므로, 아주 작은 회전으로만 흔든다
+            const r = this.shake * 0.006 + (c.contacts > 2 ? far * far * 0.0004 : 0);
+            if (r > 0) cam.rotateX(Math.sin(t * 1.37 + 1) * r), cam.rotateY(Math.sin(t) * r * 0.6);
+        } else {
+            const s = this.shake * 0.12 + (c.contacts > 2 ? far * far * 0.006 : 0);
+            if (s > 0) { cam.position.x += Math.sin(t) * s; cam.position.y += Math.sin(t * 1.37 + 1) * s; cam.position.z += Math.sin(t * 0.91 + 2) * s; }
+        }
         this.lastBack = back; this.init = true;
     }
 
@@ -84,8 +91,9 @@ export class CamRig {
         hv.x += ((tx * kk - h.x) * w * w - 2 * z * w * hv.x) * dt; hv.z += ((tz * kk - h.z) * w * w - 2 * z * w * hv.z) * dt;
         h.x += hv.x * dt; h.z += hv.z * dt;
         h.y = c.contacts > 2 ? Math.sin(this.t * 19) * 0.0012 * clamp(c.kmh / 150, 0, 1) : 0;
-        // 피치/롤은 일부만 반영해 수평선이 덜 흔들리게
-        Q.setFromEuler(E.set(0, c.yaw, 0)); Q2.copy(Q).slerp(c.mesh.quaternion, c.righting ? 0 : hood ? 0.65 : 0.5);
+        // 1인칭은 차체 회전을 그대로 따른다: 카메라가 차에 고정돼 있으므로, 기울기를 일부만 따르면
+        // 차가 기울 때(턱·연석·충돌) 실내가 화면에서 위아래로 휙 지나간다. 보닛 시점만 수평선을 조금 안정시킨다
+        Q.setFromEuler(E.set(0, c.yaw, 0)); Q2.copy(Q).slerp(c.mesh.quaternion, c.righting ? 0 : hood ? 0.7 : 1);
         V.copy(m.eye);
         if (hood) { V.x += 1.15; V.y += 0.1; V.z = 0; }
         V.add(h);

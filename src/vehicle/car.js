@@ -40,7 +40,7 @@ export class Car {
         body.addEventListener('collide', (e) => { const v = Math.abs(e.contact.getImpactVelocityAlongNormal()); if (v > 2.5) this.hit?.(v); });
         const v = this.vehicle = new C.RaycastVehicle({ chassisBody: body, indexRightAxis: 2, indexForwardAxis: 0, indexUpAxis: 1 });
         const r = look.wheel, o = { radius: r, directionLocal: new C.Vec3(0, -1, 0), axleLocal: new C.Vec3(0, 0, 1), suspensionStiffness: 40, suspensionRestLength: 0.15, maxSuspensionTravel: 0.22, maxSuspensionForce: 2e5, dampingRelaxation: 3.2, dampingCompression: 4.8, rollInfluence: 0.03, customSlidingRotationalSpeed: -30, useCustomSlidingRotationalSpeed: true };
-        this.gripF = spec.grip * 0.57; this.gripR = spec.grip * 0.55;
+        this.gripF = spec.grip * 0.57; this.gripR = spec.grip * 0.55; this.lt = 0;
         m.wheelPts.forEach((p, i) => v.addWheel({ ...o, frictionSlip: i < 2 ? this.gripF : this.gripR, chassisConnectionPointLocal: new C.Vec3(p.x, r - 0.46, p.z) }));
         v.addToWorld(world);
 
@@ -72,7 +72,7 @@ export class Car {
     maxSteer(a) { return Math.min(0.5, (WB * 15) / Math.max(a * a, 1) + 0.042); }
 
     place({ pos, yaw }) {
-        const b = this.body;
+        const b = this.body; this.lastFs = undefined; this.lt = 0; this.abs = null;
         b.position.set(pos.x, 0.9, pos.z); b.quaternion.setFromEuler(0, yaw, 0);
         b.velocity.setZero(); b.angularVelocity.setZero();
         this.fwd.x = Math.cos(yaw); this.fwd.z = -Math.sin(yaw); this.yaw = yaw;
@@ -157,10 +157,18 @@ export class Car {
         // 핸드브레이크 제동: 고속에서는 뒷바퀴를 반쯤 잠가 미끄러지게, 저속에서는 차를 확실히 붙잡는다
         const hbB = hb * sp.mass * (a < 3 ? 14 : 3.6) * dt;
         this.braking = brk > 0.05 || hb > 0.3;
-        for (const i of [0, 1]) { v.setBrake(bi * 0.31, i); v.applyEngineForce(0, i); }
+        // 앞뒤 하중 이동: 감속하면 무게가 앞으로 실려 앞바퀴 그립↑·뒷바퀴 그립↓(브레이크를 걸며 진입하면 코가 잘 들어간다),
+        // 가속하면 반대로 뒤가 눌려 코너 탈출이 안정된다. 차체 기준 앞뒤 가속도를 부드럽게 걸러 쓴다
+        const along = (fs - (this.lastFs ?? fs)) / dt; this.lastFs = fs;
+        this.lt += (clamp(-along / 12, -0.6, 1) - this.lt) * Math.min(1, dt * 8);
+        const ltF = 1 + 0.08 * this.lt, ltR = 1 + 0.06 * Math.max(0, this.lt) - 0.04 * Math.min(0, this.lt); // 제동 중 뒤가 쉽게 털리지 않게 뒷바퀴 그립도 조금 올린다
+        // ABS: 미끄러지는 바퀴는 제동을 순간 풀어 그립을 되찾는다. 제동하면서 꺾어도 네 바퀴가 다 미끄러져 차가 관성으로 돌지 않고 핸들대로 간다
+        const abs = this.abs ??= [1, 1, 1, 1];
+        for (let i = 0; i < 4; i++) abs[i] = v.wheelInfos[i].sliding && brk > 0.05 && a > 4 ? Math.max(0.35, abs[i] - dt * 10) : Math.min(1, abs[i] + dt * 5);
+        for (const i of [0, 1]) { v.setBrake(bi * 0.31 * abs[i], i); v.applyEngineForce(0, i); v.wheelInfos[i].frictionSlip = this.gripF * ltF; }
         for (const i of [2, 3]) {
-            v.setBrake((F ? 0 : bi * 0.19 + eb) + hbB, i); v.applyEngineForce(F / 2, i);
-            v.wheelInfos[i].frictionSlip = this.gripR * (1 - 0.45 * hb);
+            v.setBrake((F ? 0 : bi * 0.19 * abs[i] + eb) + hbB, i); v.applyEngineForce(F / 2, i);
+            v.wheelInfos[i].frictionSlip = this.gripR * (1 - 0.45 * hb) * ltR;
         }
 
         const drv = -inp.steer * this.maxSteer(a);

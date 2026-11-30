@@ -104,7 +104,7 @@ export class Game {
 
     // 안개가 다 덮는 거리 너머는 아예 그리지 않는다 (카메라 far = 안개 끝). 하늘 구도 그 안에 들어오게 크기를 맞춘다
     updateFar() {
-        const f = this.q.fog * (this.track?.def.theme === 'coast' ? 1.35 : 1);
+        const f = this.q.fog * (['coast', 'desert'].includes(this.track?.def.theme) ? 1.35 : 1); // 탁 트인 맵은 더 멀리 보이게
         this.scene.fog.far = f; this.cam.far = f * 1.08 + 40; this.cam.updateProjectionMatrix();
         this.sky.mesh.scale.setScalar(Math.min(1, (this.cam.far * 0.92) / 1000));
     }
@@ -406,6 +406,14 @@ export class Game {
 
         for (const c of this.cars) {
             c.render(alpha, c === pl && cockpit);
+            // 그림자 비용 절감: 바퀴는 그림자를 만들지 않고(차체 그림자에 가려진다), 카메라에서 50m 넘게 떨어진 차는
+            // 실제 그림자 대신 바닥의 접촉 그림자만 쓴다 (그림자 패스의 대부분이 차량이었다)
+            const farC = c !== pl && c.mesh.position.distanceToSquared(this.cam.position) > 2500;
+            if (c.shadowFar !== farC) {
+                if (c.shadowFar === undefined) c.wheels.forEach((w) => w.traverse((o) => { o.castShadow = false; }));
+                c.shadowFar = farC;
+                c.mesh.traverse((o) => { if (o.isMesh) { o.userData.cs ??= o.castShadow; o.castShadow = !farC && o.userData.cs; } });
+            }
             const sk = c.slide > 0.35 && c.kmh > 20, brk = c.braking && c.kmh > 90;
             for (let i = 0; i < 4; i++) {
                 const on = (sk && i >= 2) || (brk && c.slide > 0.15) || (sk && i < 2 && c.slide > 0.7);
