@@ -681,3 +681,12 @@ body.touch #lights { top: 112px }
 
 /* 1인칭에서는 실내 계기판이 속도·기어를 보여주므로 화면 계기판을 숨긴다 (터치 조작 화면은 유지) */
 body.cockpit:not(.touch) .dash { display: none }
+
+/* 결과 화면 코스 기록: 신기록이면 강조 */
+.sheet .rec {
+    margin: -6px 0 12px;
+    font-size: 14px;
+    color: var(--teal);
+}
+.sheet .rec:empty { display: none }
+.sheet .rec.new { color: var(--amber); font-weight: 700 }

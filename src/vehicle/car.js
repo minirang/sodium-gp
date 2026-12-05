@@ -145,7 +145,9 @@ export class Car {
         const was = this.gear;
         if (inp.auto) {
             if (r > 0.95 && this.gear < 6 && !this.shiftT) { this.gear++; this.shiftT = 0.15; }
-            else if (this.gear > 1 && a < this.vmax(this.gear - 1) * 0.72) this.gear--;
+            // 킥다운: 가속 페달을 깊게 밟으면 조금 더 일찍 한 단 내린다.
+            // 제동 중에도 미리 내려 두어 코너 탈출 때 높은 기어로 굼뜨게 가속하지 않는다
+            else if (this.gear > 1 && a < this.vmax(this.gear - 1) * (inp.thr > 0.6 || brk > 0.1 ? 0.8 : 0.72)) this.gear--;
         } else {
             if (inp.up && this.gear < 6) { this.gear++; this.shiftT = 0.15; }
             if (inp.down && this.gear > 1 && a < this.vmax(this.gear - 1) * 0.98) this.gear--;
@@ -165,9 +167,12 @@ export class Car {
         // ABS: 미끄러지는 바퀴는 제동을 순간 풀어 그립을 되찾는다. 제동하면서 꺾어도 네 바퀴가 다 미끄러져 차가 관성으로 돌지 않고 핸들대로 간다
         const abs = this.abs ??= [1, 1, 1, 1];
         for (let i = 0; i < 4; i++) abs[i] = v.wheelInfos[i].sliding && brk > 0.05 && a > 4 ? Math.max(0.35, abs[i] - dt * 10) : Math.min(1, abs[i] + dt * 5);
+        // 코너링 제동 배분: 고속에서 핸들을 많이 꺾은 채 제동하면 뒷바퀴 제동을 줄여 뒤의 옆 그립을 남긴다
+        // (꺾으면서 밟을 때 뒤가 먼저 털려 차가 도는 것을 막는다)
+        const stU = clamp(Math.abs(this.delta) / this.maxSteer(a), 0, 1) * clamp((a - 10) / 15, 0, 1), bR = 0.19 * (1 - stU);
         for (const i of [0, 1]) { v.setBrake(bi * 0.31 * abs[i], i); v.applyEngineForce(0, i); v.wheelInfos[i].frictionSlip = this.gripF * ltF; }
         for (const i of [2, 3]) {
-            v.setBrake((F ? 0 : bi * 0.19 * abs[i] + eb) + hbB, i); v.applyEngineForce(F / 2, i);
+            v.setBrake((F ? 0 : bi * bR * abs[i] + eb) + hbB, i); v.applyEngineForce(F / 2, i);
             v.wheelInfos[i].frictionSlip = this.gripR * (1 - 0.45 * hb) * ltR;
         }
 
@@ -181,12 +186,21 @@ export class Car {
         if (inp.assist > 0 && a > 8 && !inp.hand && !this.wallT) {
             // 운전자가 의도한 회전(핸들 입력 기준)보다 차가 크게 돌 때만 카운터 스티어 + 요 안정화.
             // 보조 장치가 만든 조향을 기준으로 삼으면 스스로를 계속 증폭시키므로 반드시 입력 조향을 기준으로 한다
+            // 목표 회전 속도는 타이어가 낼 수 있는 한계(약 1.7G)로 자른다. 고속에서 핸들을 끝까지 꺾으면 기하학적 목표가
+            // 실제로 돌 수 있는 속도의 두세 배가 되어, 차가 스핀해도 '의도한 회전'으로 보고 아무것도 하지 않았다
+            const kin = (fs * Math.tan(drv)) / WB, lim = 17 / Math.max(speed, 5), cmd = clamp(kin, -lim, lim);
+            const over = w.y - cmd, opp = drv * w.y < -0.002 && Math.abs(inp.steer) > 0.3;
             // 지금 도는 방향과 반대로 꺾는 중(카운터·핸드 후 방향 전환)이면 더 일찍, 더 강하게 운전자 뜻을 따른다
-            const cmd = (fs * Math.tan(drv)) / WB, over = w.y - cmd, opp = drv * w.y < -0.002 && Math.abs(inp.steer) > 0.3;
-            const dz = opp ? 0.1 : 0.35;
+            const dz = opp ? 0.1 : 0.25;
             if (Math.abs(over) > dz && over * w.y > 0) {
                 target -= clamp(over * 0.12, -0.12, 0.12);
                 b.torque.y -= (over - Math.sign(over) * dz) * sp.mass * 1.8 * (inp.assist > 1 ? 4 : 2.5) * (opp ? 1.7 : 1);
+            }
+            // 차체 미끄럼각 제한: 뒤가 바깥으로 흘러 진행 방향과 차 방향이 벌어지기 시작하면(오버스티어) 되돌린다.
+            // 제동하며 꺾을 때 뒤가 먼저 털려 그대로 한 바퀴 도는 것을 막는다
+            const tb = vlat / Math.max(a, 4), ex = Math.abs(tb) - 0.09;
+            if (ex > 0 && w.y * vlat > 0) {
+                b.torque.y -= Math.sign(w.y) * Math.min(ex, 0.35) * sp.mass * (inp.assist > 1 ? 56 : 40);
             }
         }
         // 반대쪽으로 꺾을 때(카운터·방향 전환)는 앞바퀴가 더 빨리 따라온다

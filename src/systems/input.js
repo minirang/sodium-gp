@@ -55,7 +55,8 @@ export class Input {
         const gp = (navigator.getGamepads?.() || []).find((g) => g && g.connected);
         let gs = null, gt = 0, gb = 0, gh = 0;
         if (gp) {
-            gs = Math.abs(gp.axes[0]) > 0.08 ? gp.axes[0] : 0; gt = gp.buttons[7]?.value || 0; gb = gp.buttons[6]?.value || 0; gh = gp.buttons[0]?.pressed ? 1 : 0;
+            // 스틱: 데드존 뒤에서 0부터 다시 시작하고(갑자기 튀지 않게), 가운데 근처는 세밀하게 움직이도록 곡선을 준다
+            const ax = gp.axes[0] || 0, m = Math.max(0, (Math.abs(ax) - 0.08) / 0.92); gs = Math.sign(ax) * m ** 1.35; gt = gp.buttons[7]?.value || 0; gb = gp.buttons[6]?.value || 0; gh = gp.buttons[0]?.pressed ? 1 : 0;
             PAD.forEach(([i, n]) => { const p = !!gp.buttons[i]?.pressed; if (p && !this.pad[i]) this.pulse[n] = 1; this.pad[i] = p; });
         }
         if (this.wheelVal !== null) this.steer = this.wheelVal;

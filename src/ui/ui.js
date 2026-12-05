@@ -6,11 +6,15 @@ const $ = (s) => document.querySelector(s);
 export const show = (s, v = true) => $(s).classList.toggle('hidden', !v);
 const btn = (cls, html, fn) => { const b = document.createElement('button'); b.className = cls; b.innerHTML = html; b.onclick = fn; return b; };
 
-export function showResult(rows, level = '') {
+export function showResult(rows, level = '', rec = {}) {
     const win = rows.find((r) => r.time != null)?.time, me = rows.findIndex((r) => r.me), mine = rows[me];
     const medal = ['🏆 우승!', '🥈 2위 완주', '🥉 3위 완주'][me] || `${me + 1}위 완주`;
     $('#resultTitle').textContent = me >= 0 ? medal : '레이스 결과';
     $('#resultSub').textContent = [level && `AI 난이도 ${level}`, mine?.best && `내 베스트 랩 ${fmt(mine.best)}`].filter(Boolean).join(' · ');
+    // 코스 기록: 이번에 새로 세운 기록은 강조한다
+    const recs = [rec.race && `완주 ${fmt(rec.race)}${rec.newRace ? ' 🆕' : ''}`, rec.lap && `랩 ${fmt(rec.lap)}${rec.newLap ? ' 🆕' : ''}`].filter(Boolean);
+    $('#resultRec').textContent = recs.length ? `코스 기록  ${recs.join(' · ')}` : '';
+    $('#resultRec').classList.toggle('new', !!(rec.newRace || rec.newLap));
     $('#resultBody').replaceChildren(...rows.map((r) => {
         const li = document.createElement('li');
         li.className = r.me ? 'me' : '';
@@ -33,10 +37,11 @@ export function initUI(game) {
         pick('#wsize', WHEEL_SIZES, (v) => v === L.wheel, (v) => { L.wheel = v; game.showPreview(); }, (v) => `${17 + WHEEL_SIZES.indexOf(v)}인치`, '');
         $('#spokes').style.display = CARS.find((c) => c.id === L.car).model ? 'none' : '';
         pick('#spokes', SPOKES, (v) => v === L.spokes, (v) => { L.spokes = v; game.showPreview(); }, (v) => `${v}스포크`, '');
-        pick('#tracks', TRACKS, (t) => t.id === store.track, (t) => game.setTrack(t.id), (t) => `<b>${t.name}</b><small>${t.desc}</small>`);
+        pick('#tracks', TRACKS, (t) => t.id === store.track, (t) => game.setTrack(t.id), (t) => { const r = store.records[t.id]; return `<b>${t.name}</b><small>${t.desc}</small>${r ? `<i>기록 ${[r.race && `완주 ${fmt(r.race)}`, r.lap && `랩 ${fmt(r.lap)}`].filter(Boolean).join(' · ')}</i>` : ''}`; });
         pick('#ai', AI_LEVELS, (a) => AI_LEVELS.indexOf(a) === store.ai, (a) => { store.ai = AI_LEVELS.indexOf(a); }, (a) => a.name, '');
     };
     draw();
+    game.onRecord = draw; // 기록이 바뀌면 메인 화면 코스 카드도 갱신
 
     const openGuide = (start) => { guideStart = start; $('#skipGuide').checked = store.skipGuide; show('#guide'); };
     $('#start').onclick = () => (store.skipGuide ? game.begin() : openGuide(true));

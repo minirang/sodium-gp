@@ -32,6 +32,11 @@ const THEMES = {
         ads: [['ROUTE 77', '#b8461f', '#ffffff'], ['DUST DINER', '#f2b632', '#14161c'], ['SODIUM', '#10131f', '#ffb454'], ['CANYON OIL', '#1d3f6e', '#ffffff']],
         gates: [['SODIUM GP', '#10131f', '#ffffff'], ['RED CANYON', '#b8461f', '#ffffff'], ['ROUTE 77', '#1d3f6e', '#ffffff']],
     },
+    snow: {
+        ground: 'snow', barrier: [0xeef1f5, 0xd23a32, 4], barrierH: 0.95, lamp: { every: 10, h: 8, color: 0xffdcaa, glow: 'rgba(255,210,150,.55)' },
+        ads: [['ALPINE', '#13315c', '#ffffff'], ['SNOW PEAK', '#ffffff', '#c42c2c'], ['SODIUM', '#10131f', '#ffb454'], ['ICE TYRE', '#1d6f8e', '#ffffff']],
+        gates: [['SODIUM GP', '#10131f', '#ffffff'], ['SNOW PASS', '#c42c2c', '#ffffff'], ['ALPINE RESORT', '#13315c', '#ffffff']],
+    },
     coast: {
         ground: 'terrain', barrier: [0xeef0f2, 0xd23a32, 5], barrierH: 0.85, lamp: { every: 9, h: 8, color: 0xffe2b0, glow: 'rgba(255,214,150,.55)' },
         ads: [['SEA BREEZE', '#1d6f8e', '#ffffff'], ['SURF CLUB', '#f2b632', '#14161c'], ['SODIUM', '#10131f', '#ffb454'], ['BLUE COAST', '#13315c', '#ffffff']],
@@ -180,12 +185,12 @@ export function buildTrack(def, density = 1) {
         grass: () => tex(256, 256, (c, w, h) => { c.fillStyle = '#2a3a2b'; c.fillRect(0, 0, w, h); for (let i = 0; i < 5000; i++) { c.fillStyle = `hsla(${85 + rand() * 40},35%,${14 + rand() * 18}%,.55)`; c.fillRect(rand() * w, rand() * h, 2, 3); } }),
         plaza: () => tex(256, 256, (c, w, h) => { c.fillStyle = '#4a4d55'; c.fillRect(0, 0, w, h); for (let i = 0; i < 3000; i++) { c.fillStyle = rand() < 0.5 ? 'rgba(255,255,255,.04)' : 'rgba(0,0,0,.08)'; c.fillRect(rand() * w, rand() * h, 2, 2); } c.fillStyle = 'rgba(0,0,0,.25)'; for (let i = 0; i < 8; i++) { c.fillRect(i * 32, 0, 2, h); c.fillRect(0, i * 32, w, 2); } }),
         quay: () => tex(256, 256, (c, w, h) => { c.fillStyle = '#6f7277'; c.fillRect(0, 0, w, h); for (let i = 0; i < 3500; i++) { c.fillStyle = rand() < 0.5 ? 'rgba(255,255,255,.05)' : 'rgba(0,0,0,.09)'; c.fillRect(rand() * w, rand() * h, 2, 2); } c.fillStyle = 'rgba(0,0,0,.18)'; for (let i = 0; i < 4; i++) { c.fillRect(i * 64, 0, 2, h); c.fillRect(0, i * 64, w, 2); } c.fillStyle = 'rgba(240,200,60,.35)'; c.fillRect(0, 120, w, 3); }),
-    }[T.ground === 'terrain' || T.ground === 'desert' ? 'grass' : T.ground]();
+    }[['terrain', 'desert', 'snow'].includes(T.ground) ? 'grass' : T.ground]();
     const gRep = T.ground === 'grass' ? 500 : T.ground === 'plaza' ? 250 : 220;
     groundTex.repeat.set(gRep, gRep);
     const groundMat = new THREE.MeshStandardMaterial({ map: groundTex, roughness: T.ground === 'grass' ? 1 : 0.92, envMapIntensity: 0.2, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 });
     const SPAN = 4000;
-    let isLand = () => true, coast = null, H = () => -0.06;
+    let isLand = () => true, coast = null, H = () => -0.06, SNOW = null;
 
     if (T.ground === 'quay') {
         // 항구: 바다 위에 육지(코스 주변 + 안쪽 + 서쪽 본토)를 마스크로 잘라 올린다
@@ -267,6 +272,52 @@ export function buildTrack(def, density = 1) {
                 if (h < 0.3) c.lerp(tmp.set(0xc99a68), 0.25);
             },
         });
+    } else if (T.ground === 'snow') {
+        // 설산: 코스 주변은 평평한 도로, 가장자리에 제설된 눈 둔덕, 안쪽 분지에는 얼어붙은 호수, 바깥으로 갈수록 뾰족한 설산이 솟는다.
+        // 눈사태 방지 터널 구간은 산 쪽 절벽이 도로 바로 옆까지 다가온다
+        const hn = noise2(def.seed), hm = noise2(def.seed + 7), hr = noise2(def.seed + 19);
+        const sstep = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+        const gal = def.gallery ? [Math.floor(N * def.gallery[0]), Math.floor(N * def.gallery[1])] : null;
+        const gm = gal ? S[(gal[0] + gal[1]) >> 1] : null, galSide = gm ? Math.sign((gm.p.x - ctr.x) * gm.n.x + (gm.p.z - ctr.z) * gm.n.z) || 1 : 1;
+        const galK = (i) => (gal ? sstep(gal[0] - 8, gal[0] + 2, i) * (1 - sstep(gal[1] - 2, gal[1] + 8, i)) : 0);
+        // 호수: 코스 안쪽 분지. 반지름은 코스까지 거리에서 여유를 뺀 만큼, 물가는 불규칙하게
+        let lake = null;
+        { let best = null; for (let k = 0; k < 40; k++) { const x = ctr.x + (rand() - 0.5) * 300, z = ctr.z + (rand() - 0.5) * 200, d = near(x, z, 600).d; if (!best || d > best.d) best = { x, z, d }; } if (best.d > 120) lake = { x: best.x, z: best.z, r: Math.min(240, best.d - 70) }; }
+        const lakeN = (x, z) => { if (!lake) return 9; const dx = x - lake.x, dz = z - lake.z, a = Math.atan2(dz, dx); return Math.hypot(dx, dz) / (lake.r * (0.82 + 0.3 * hn(Math.cos(a) * 1.6 + 5, Math.sin(a) * 1.6 + 5, 3))); };
+        H = (x, z) => {
+            const q = near(x, z, 200), d = q.i >= 0 ? q.d : 200;
+            if (d < 11.5) return -0.06;
+            // 터널 구간의 산 쪽: 벽 바로 뒤에서 절벽이 솟는다
+            let cliff = 0;
+            if (gal && q.i >= 0) {
+                const s2 = S[q.i], sd = Math.sign((x - s2.p.x) * s2.n.x + (z - s2.p.z) * s2.n.z), k = galK(q.i);
+                if (sd === galSide && k > 0) { const c0 = 11.5 + (1 - k) * 12; cliff = k * (8.5 + 18 * sstep(c0, 60, d)) * sstep(c0, c0 + 2.5, d); }
+            }
+            if (d < 21 && cliff <= 0) return -0.06;
+            const verge = Math.min(1, Math.max(0, (d - 21) / 6));
+            const berm = 1.1 * sstep(21, 25, d) * (1 - sstep(28, 38, d)) * (0.7 + 0.6 * hn(x / 12, z / 12, 2)); // 제설 둔덕
+            const ln = lakeN(x, z);
+            if (ln < 1) return -0.5;
+            const shore = sstep(1, 1.25, ln), lowK = sstep(1.15, 1.9, ln);
+            const m = hm(x / 380, z / 380, 4), ridge = 1 - Math.abs(2 * hr(x / 150, z / 150, 3) - 1);
+            const peak = Math.max(0, m - 0.36) * 520 + ridge * 30 * sstep(0.32, 0.6, m);
+            const roll = Math.max(0, hn(x / 90, z / 90, 3) - 0.42) * 16 * sstep(30, 60, d);
+            const mount = peak * sstep(70, 210, d) * lowK;
+            return -0.5 + (0.44 + Math.max(verge * Math.max(berm, roll * lowK, mount), cliff)) * shore;
+        };
+        const snow = new THREE.Color(0xf2f5fa), snowB = new THREE.Color(0xc9d6e6), rock = new THREE.Color(0x5d5f66), rock2 = new THREE.Color(0x77706a), tmp = new THREE.Color();
+        terrain(group, {
+            x0: bb.x0 - 750, x1: bb.x1 + 750, z0: bb.z0 - 750, z1: bb.z1 + 750, step: density >= 1 ? 8 : 12, height: H,
+            color: (c, x, z, h, slope) => {
+                const n = hn(x / 6, z / 6, 2);
+                c.copy(snow).lerp(snowB, Math.min(1, Math.max(0, 0.55 - hn(x / 40, z / 40, 3)) * 1.4)); // 그늘진 눈은 푸르스름하게
+                const rk = Math.min(1, Math.max(0, (slope - 0.34) * 3.2 + (hn(x / 25, z / 25, 3) - 0.5) * 0.8));
+                if (rk > 0) c.lerp(tmp.copy(rock).lerp(rock2, hn(x / 50, z / 50, 2)), rk);
+                c.multiplyScalar(0.92 + n * 0.12);
+            },
+        });
+        SNOW = { gal, galSide, galK, lake, lakeN }; info.lake = lake;
+        isLand = (x, z) => lakeN(x, z) > 1.12;
     } else {
         const ground = new THREE.Mesh(new THREE.PlaneGeometry(SPAN, SPAN).rotateX(-Math.PI / 2), groundMat);
         ground.position.set(ctr.x, -0.06, ctr.z); ground.receiveShadow = true; group.add(ground);
@@ -303,7 +354,7 @@ export function buildTrack(def, density = 1) {
     // ── 도로·연석·인도
     const add = (a, b, y, mat, vs) => { const m = new THREE.Mesh(ribbon(S, a, b, y, vs), mat); m.receiveShadow = true; group.add(m); return m; };
     add(-W / 2, W / 2, 0.03, std({ map: asphalt, roughnessMap: asphaltR, roughness: 1, metalness: 0.05, envMapIntensity: 0.7 }), 12);
-    const kerbM = std({ map: kerb, roughness: 0.7 }), walkM = std({ color: def.theme === 'city' ? 0x6a6d76 : 0x5a5d66, roughness: 0.95 });
+    const kerbM = std({ map: kerb, roughness: 0.7 }), walkM = std({ color: def.theme === 'city' ? 0x6a6d76 : def.theme === 'snow' ? 0xd9e0e8 : 0x5a5d66, roughness: 0.95 });
     [1, -1].forEach((sd) => { add(sd * W / 2, sd * (W / 2 + 1), 0.045, kerbM, 3); add(sd * (W / 2 + 1), sd * (W / 2 + 7), 0.09, walkM, 10); });
     const line = new THREE.Mesh(new THREE.PlaneGeometry(W, 2.4).rotateX(-Math.PI / 2), new THREE.MeshStandardMaterial({ map: checker }));
     line.position.set(S[0].p.x, 0.07, S[0].p.z); line.rotation.y = S[0].yaw + Math.PI / 2; group.add(line);
@@ -562,6 +613,155 @@ export function buildTrack(def, density = 1) {
         group.add(new THREE.Mesh(mergeGeometries(mts), flat({ flatShading: true, roughness: 1 })));
     }
 
+    // ── 설산 맵: 눈사태 방지 터널, 얼어붙은 호수와 호숫가 샬레 마을, 스키 리프트, 눈 덮인 먼 산, 내리는 눈
+    function snowScene() {
+        const { gal, galSide, lake, lakeN } = SNOW, sd0 = galSide;
+        const concrete = std({ color: 0x9c9fa4, roughness: 0.92, side: THREE.FrontSide }), snowM = std({ color: 0xf4f7fb, roughness: 0.85 });
+        // 코스를 따라 단면(오프셋 o0~o1, 높이 y0~y1)을 쓸어 만든 긴 상자 (윗면·아랫면·양옆)
+        const sweep = (i0, i1, o0, o1, y0, y1) => {
+            const pos = [], nor = [], idx = [], lo = Math.min(o0, o1), hi = Math.max(o0, o1);
+            // flip: 면이 바깥(법선 방향)을 보도록 삼각형 감기 방향을 맞춘다 (FrontSide라 반대로 감기면 안 보인다)
+            const face = (a, b, nf, flip) => {
+                const base = pos.length / 3;
+                for (let i = i0; i <= i1; i++) {
+                    const sm = S[(i + N) % N], nx = sm.n.x * nf[0], nz = sm.n.z * nf[0];
+                    for (const [o, y] of [a, b]) { pos.push(sm.p.x + sm.n.x * o, y, sm.p.z + sm.n.z * o); nor.push(nx, nf[1], nz); }
+                    if (i < i1) { const k = base + (i - i0) * 2; if (flip) idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); else idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }
+                }
+            };
+            face([lo, y1], [hi, y1], [0, 1], false); face([lo, y0], [hi, y0], [0, -1], true); face([hi, y0], [hi, y1], [1, 0], true); face([lo, y0], [lo, y1], [-1, 0], false);
+            const g = new THREE.BufferGeometry();
+            g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); g.setIndex(idx);
+            return g;
+        };
+        // 눈사태 방지 터널(스노 셰드): 산 쪽은 막힌 벽, 반대쪽은 기둥이 늘어선 열린 회랑, 지붕 위에는 눈이 쌓여 있다
+        if (gal) {
+            const [a, b] = gal, wIn = W / 2 + 2.4, wOut = W / 2 + 3.4, parts = [];
+            parts.push(sweep(a, b, sd0 * wIn, sd0 * wOut, 0, 7.4));          // 산 쪽 벽
+            parts.push(sweep(a, b, -sd0 * (wOut + 0.3), sd0 * wOut, 6.7, 7.5)); // 지붕
+            parts.push(sweep(a, b, -sd0 * wIn, -sd0 * wOut, 5.8, 6.7));         // 열린 쪽 보
+            for (let i = a; i <= b; i += 3) { const sm = S[i], o = -sd0 * (W / 2 + 2.9); parts.push(new THREE.BoxGeometry(0.9, 5.8, 0.9).rotateY(sm.yaw).translate(sm.p.x + sm.n.x * o, 2.9, sm.p.z + sm.n.z * o)); }
+            const gm = new THREE.Mesh(mergeGeometries(parts.map((g) => { g.deleteAttribute('uv'); return g; })), concrete); gm.castShadow = gm.receiveShadow = true; group.add(gm);
+            const cap = new THREE.Mesh(sweep(a, b, -sd0 * (wOut - 0.2), sd0 * (wOut - 0.4), 7.5, 7.95), snowM); cap.castShadow = true; group.add(cap);
+            // 천장 조명: 낮에도 켜져 터널 안이 너무 어둡지 않게
+            const lights = [];
+            for (let i = a + 1; i < b; i += 2) { const sm = S[i]; lights.push(new THREE.BoxGeometry(2.2, 0.08, 0.35).rotateY(sm.yaw).translate(sm.p.x, 6.64, sm.p.z)); }
+            const lm = new THREE.MeshBasicMaterial({ color: 0xffe6b8, toneMapped: false }); neonMats.push(lm);
+            group.add(new THREE.Mesh(mergeGeometries(lights), lm));
+            info.gallery = gal;
+        }
+        // 얼어붙은 호수: 물가 모양대로 자른 얼음판 (금·눈가루 무늬, 은은한 반사)
+        if (lake) {
+            const ice = tex(512, 512, (c, w, h) => {
+                c.fillStyle = '#b9d3e3'; c.fillRect(0, 0, w, h);
+                for (let i = 0; i < 70; i++) { c.fillStyle = `rgba(255,255,255,${0.05 + rand() * 0.12})`; c.beginPath(); c.ellipse(rand() * w, rand() * h, 10 + rand() * 60, 4 + rand() * 20, rand() * 3, 0, 7); c.fill(); }
+                c.strokeStyle = 'rgba(255,255,255,.45)'; c.lineWidth = 1;
+                for (let i = 0; i < 40; i++) { c.beginPath(); let x = rand() * w, y = rand() * h; c.moveTo(x, y); for (let k = 0; k < 7; k++) { x += (rand() - 0.5) * 50; y += (rand() - 0.5) * 50; c.lineTo(x, y); } c.stroke(); }
+            });
+            ice.repeat.set(lake.r / 40, lake.r / 40);
+            const sh = new THREE.Shape(), K = 120;
+            for (let k = 0; k <= K; k++) {
+                const ang = (k / K) * Math.PI * 2; let lo = 0, hi = lake.r * 2;
+                for (let it = 0; it < 18; it++) { const m = (lo + hi) / 2; if (lakeN(lake.x + Math.cos(ang) * m, lake.z + Math.sin(ang) * m) < 1.05) lo = m; else hi = m; }
+                const x = Math.cos(ang) * lo, y = -Math.sin(ang) * lo; k ? sh.lineTo(x, y) : sh.moveTo(x, y);
+            }
+            const ig = new THREE.ShapeGeometry(sh, 2).rotateX(-Math.PI / 2), uv = ig.attributes.uv, ip = ig.attributes.position;
+            for (let i = 0; i < uv.count; i++) uv.setXY(i, ip.getX(i) / lake.r, ip.getZ(i) / lake.r);
+            const im = new THREE.Mesh(ig, new THREE.MeshStandardMaterial({ map: ice, color: 0xe2f0f8, roughness: 0.16, metalness: 0.05, envMapIntensity: 1.1 }));
+            im.position.set(lake.x, -0.3, lake.z); im.receiveShadow = true; group.add(im);
+            // 호숫가 샬레 마을: 통나무색 벽 + 눈 쌓인 박공지붕, 호수를 바라보게
+            let made = 0;
+            for (let t = 0; t < 400 && made < 11; t++) {
+                const ang = rand() * Math.PI * 2, rr = lake.r * R(1.3, 1.75), x = lake.x + Math.cos(ang) * rr, z = lake.z + Math.sin(ang) * rr;
+                const w = R(9, 13), dd = R(7, 10), rad = Math.hypot(w, dd) / 2;
+                if (lakeN(x, z) < 1.3 || near(x, z, 60).d < rad + 26 || !free(x, z, rad, 3)) continue;
+                const hs = [[0, 0], [rad, 0], [-rad, 0], [0, rad], [0, -rad]].map(([a2, b2]) => H(x + a2, z + b2)), y = Math.min(...hs);
+                if (Math.max(...hs) - y > 1.8) continue;
+                const yaw = Math.atan2(-(lake.z - z), lake.x - x) + Math.PI / 2, big = made === 0, wt = HSL(R(0.05, 0.08), R(0.35, 0.5), R(0.42, 0.58));
+                const top = y + (big ? 11 : R(4.4, 6.2));
+                BL.box(x, z, big ? w * 1.6 : w, dd, yaw, y - 0.4, top, { layer: big ? 'hotel' : 'house', tint: big ? HSL(0.08, 0.2, 0.9) : wt, seed: rand(), roof: false });
+                BL.gable(x, z, (big ? w * 1.6 : w) + 1.4, dd + 1.8, yaw, top, big ? 5 : R(3, 4.4), { layer: 'stucco', tint: HSL(0.6, 0.12, 0.97), wallTint: big ? HSL(0.08, 0.2, 0.9) : wt, wall: 'stucco' });
+                B.push({ x, z, rad }); made++;
+            }
+        }
+        // 스키 리프트: 코스 바깥쪽 산비탈을 따라 철탑이 서고, 의자가 케이블을 따라 오르내린다
+        if (def.lift != null) {
+            let line = null;
+            for (let k = 0; k < 30 && !line; k++) {
+                const i = (Math.floor(N * def.lift) + k * 7) % N, sm = S[i], out = Math.sign((sm.p.x - ctr.x) * sm.n.x + (sm.p.z - ctr.z) * sm.n.z) || 1;
+                const ang = Math.atan2(sm.n.z * out, sm.n.x * out) + (rand() - 0.5) * 0.6, dx = Math.cos(ang), dz = Math.sin(ang);
+                const x0 = sm.p.x + sm.n.x * out * 48, z0 = sm.p.z + sm.n.z * out * 48, Lh = 560;
+                if (H(x0 + dx * Lh, z0 + dz * Lh) < 70 || near(x0, z0, 40).d < 40) continue;
+                let ok = true; for (let u = 60; u <= Lh; u += 20) if (near(x0 + dx * u, z0 + dz * u, 50).d < 45) ok = false;
+                if (ok) line = { x0, z0, dx, dz, Lh };
+            }
+            if (line) {
+                const { x0, z0, dx, dz, Lh } = line, px = -dz, pz = dx, towers = [];
+                for (let u = 0; u <= Lh + 1; u += Lh / 11) { const x = x0 + dx * u, z = z0 + dz * u; towers.push([x, H(x, z), z]); }
+                const tg = [];
+                towers.forEach(([x, y, z], k) => {
+                    const ht = k === 0 || k === towers.length - 1 ? 7 : 12;
+                    tg.push(new THREE.CylinderGeometry(0.35, 0.5, ht, 8).translate(x, y + ht / 2, z));
+                    tg.push(new THREE.BoxGeometry(0.3, 0.3, 5.2).rotateY(Math.atan2(-dz, dx)).translate(x, y + ht, z));
+                    towers[k][3] = y + ht - 0.4;
+                });
+                for (const k of [0, towers.length - 1]) { const [x, y, z] = towers[k]; tg.push(new THREE.BoxGeometry(9, 4.5, 7).rotateY(Math.atan2(-dz, dx)).translate(x, y + 2.25, z)); }
+                const lm2 = new THREE.Mesh(mergeGeometries(tg.map((g) => g.toNonIndexed())), std({ color: 0x8a9099, metalness: 0.5, roughness: 0.5, side: THREE.FrontSide })); lm2.castShadow = true; group.add(lm2);
+                // 케이블(양쪽 줄) + 의자
+                const cab = [], pt = (k, f, side) => { const a2 = towers[k], b2 = towers[k + 1], sag = Math.sin(f * Math.PI) * 0.8; return [a2[0] + (b2[0] - a2[0]) * f + px * side * 2.4, a2[3] + (b2[3] - a2[3]) * f - sag, a2[2] + (b2[2] - a2[2]) * f + pz * side * 2.4]; };
+                for (const side of [-1, 1]) for (let k = 0; k < towers.length - 1; k++) for (let t = 0; t < 4; t++) cab.push(...pt(k, t / 4, side), ...pt(k, (t + 1) / 4, side));
+                const cg = new THREE.BufferGeometry(); cg.setAttribute('position', new THREE.Float32BufferAttribute(cab, 3));
+                group.add(new THREE.LineSegments(cg, new THREE.LineBasicMaterial({ color: 0x24262b })));
+                const chairG = mergeGeometries([new THREE.CylinderGeometry(0.04, 0.04, 2.4, 4).translate(0, -1.2, 0), new THREE.BoxGeometry(0.7, 0.12, 1.6).translate(0.1, -2.4, 0), new THREE.BoxGeometry(0.1, 0.7, 1.6).translate(-0.25, -2.05, 0)].map((g) => g.toNonIndexed()));
+                const NC = 2 * (towers.length - 1) * 2, chairs = new THREE.InstancedMesh(chairG, std({ color: 0x2f5fa8, roughness: 0.6, side: THREE.FrontSide }), NC);
+                chairs.frustumCulled = false; chairs.userData.anim = true; group.add(chairs);
+                const seg = towers.length - 1, cy = Math.atan2(-dz, dx);
+                anims.push((time) => {
+                    for (let c = 0; c < NC; c++) {
+                        let u = ((time * 0.012 + c / NC) % 1) * 2, side = 1; if (u > 1) { u = 2 - u; side = -1; }
+                        const f = u * seg, k = Math.min(seg - 1, Math.floor(f)), p2 = pt(k, f - k, side);
+                        D.position.set(p2[0], p2[1], p2[2]); D.rotation.set(0, cy + (side < 0 ? Math.PI : 0), 0); D.scale.set(1, 1, 1); D.updateMatrix(); chairs.setMatrixAt(c, D.matrix);
+                    }
+                    chairs.instanceMatrix.needsUpdate = true;
+                });
+                info.lift = [x0, z0, dx, dz];
+            }
+        }
+        // 먼 설산: 지평선 둘레의 바위산 + 눈 덮인 봉우리
+        const mts = [];
+        for (let i = 0; i < 44; i++) {
+            const a2 = (i / 44) * Math.PI * 2 + rand() * 0.1, r = R0 + 900 + rand() * 350, x = ctr.x + Math.cos(a2) * r, z = ctr.z + Math.sin(a2) * r, h = R(240, 460), rb = R(230, 380), k = R(0.42, 0.55);
+            mts.push(at(paint(new THREE.ConeGeometry(rb, h, 7, 1).translate(x, h / 2 - 10, z), HSL(R(0.58, 0.62), R(0.08, 0.16), R(0.3, 0.4))), 0, 0));
+            mts.push(at(paint(new THREE.ConeGeometry(rb * k * 1.04, h * k, 7, 1).translate(x, h - h * k / 2 - 10 + 0.5, z), HSL(0.6, 0.15, 0.93)), 0, 0));
+        }
+        group.add(new THREE.Mesh(mergeGeometries(mts), flat({ flatShading: true, roughness: 1 })));
+        // 내리는 눈: 카메라 둘레 상자 안에서 세계 좌표에 고정된 눈송이가 떨어지며 감싸 돈다 (달리면 스쳐 지나간다)
+        const NF = Math.round(3600 * Math.min(1, density)), fp = new Float32Array(NF * 3);
+        for (let i = 0; i < NF * 3; i++) fp[i] = rand();
+        const fg = new THREE.BufferGeometry(); fg.setAttribute('position', new THREE.BufferAttribute(fp, 3));
+        const flakeU = { t: { value: 0 }, col: { value: new THREE.Color(1, 1, 1) }, box: { value: new THREE.Vector3(90, 36, 90) } };
+        const fm = new THREE.ShaderMaterial({
+            uniforms: flakeU, transparent: true, depthWrite: false,
+            vertexShader: `uniform float t; uniform vec3 box; varying float vA;
+                void main() {
+                    vec3 b = position;
+                    float fall = 1.1 + 0.9 * fract(b.x * 37.17);
+                    vec3 w = b * box + vec3(sin(t * 0.5 + b.y * 40.0) * 0.8 + t * 0.6, -t * fall, cos(t * 0.4 + b.z * 30.0) * 0.8 + t * 0.25);
+                    vec3 p = cameraPosition + (fract((w - cameraPosition) / box + 0.5) - 0.5) * box;
+                    vec4 mv = viewMatrix * vec4(p, 1.0);
+                    float d = length(p - cameraPosition);
+                    vA = (1.0 - smoothstep(20.0, 40.0, d)) * smoothstep(1.0, 3.0, d);
+                    gl_PointSize = clamp((0.5 + fract(b.z * 91.3) * 0.6) * 170.0 / -mv.z, 1.0, 5.0);
+                    gl_Position = projectionMatrix * mv;
+                }`,
+            fragmentShader: `uniform vec3 col; varying float vA;
+                void main() { float d = length(gl_PointCoord - 0.5); float a = smoothstep(0.5, 0.1, d) * vA * 0.75; if (a < 0.01) discard; gl_FragColor = vec4(col, a); }`,
+        });
+        const flakes = new THREE.Points(fg, fm); flakes.frustumCulled = false; flakes.renderOrder = 5; flakes.userData.anim = true; group.add(flakes);
+        anims.push((time) => { flakeU.t.value = time; });
+        SNOW.flake = flakeU.col.value;
+    }
+
     // 모든 건물이 공유하는 외벽 텍스처 배열 + 머티리얼 (청크당 드로우콜 1번)
     const FA = facadeArray(density >= 1 ? 512 : 256, rand), facMat = facadeMaterial(FA.tex), BL = new Buildings(CH), roofs = [];
     const propM = { metal: std({ color: 0x9aa0a8, roughness: 0.6, metalness: 0.5, side: THREE.FrontSide }), tank: std({ color: 0xb8bcc2, roughness: 0.5, metalness: 0.3, side: THREE.FrontSide }), heli: std({ color: 0x3a3d44, roughness: 0.9, side: THREE.FrontSide }) };
@@ -749,6 +949,8 @@ export function buildTrack(def, density = 1) {
         for (let i = 0, n = 0; i < 240 && n < 70; i++) { const a = rand() * Math.PI * 2, r = R0 + 160 + rand() * 300, x = ctr.x + Math.cos(a) * r, z = ctr.z + Math.sin(a) * r; if (isLand(x, z) && near(x, z, 100).d > 90) { n++; (rand() < 0.4 ? tower : midrise)(BL, rand, x, z, R(12, 22), rand() * 3, R(40, 140), roofs); } }
     } else if (def.theme === 'desert') {
         desertScene();
+    } else if (def.theme === 'snow') {
+        snowScene();
     } else {
         coastScene();
     }
@@ -760,10 +962,12 @@ export function buildTrack(def, density = 1) {
     inst(new THREE.SphereGeometry(0.7, 8, 6), new THREE.MeshBasicMaterial({ color: 0xff2a2a, toneMapped: false }), tall.length, (i) => D.position.set(...tall[i]));
 
     // ── 가로등
+    const inGal = (i, m = 0) => !!SNOW?.gal && i >= SNOW.gal[0] - m && i <= SNOW.gal[1] + m;
     const lamps = [], L = T.lamp;
     for (let i = 0; i < N; i += L.every) for (const sd of [-1, 1]) {
         const s = S[i], o = sd * (W / 2 + 3.6);
         if (wet(s.p.x + s.n.x * o * 3, s.p.z + s.n.z * o * 3) && !bridge[i]) continue;
+        if (inGal(i, 3)) continue;
         lamps.push({ x: s.p.x + s.n.x * o, z: s.p.z + s.n.z * o, sd, s });
     }
     inst(new THREE.CylinderGeometry(0.09, 0.14, L.h, 6).translate(0, L.h / 2, 0), new THREE.MeshStandardMaterial({ color: def.theme === 'river' ? 0x1f3a2c : 0x2a2d35, metalness: 0.4 }), lamps.length, (i) => D.position.set(lamps[i].x, 0, lamps[i].z), true);
@@ -774,22 +978,25 @@ export function buildTrack(def, density = 1) {
     const pools = inst(new THREE.PlaneGeometry(pool, pool).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ map: glow, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthWrite: false }), lamps.length, (i) => { const l = lamps[i]; D.position.set(l.x - l.s.n.x * l.sd * 5, 0.1, l.z - l.s.n.z * l.sd * 5); });
 
     // ── 나무: 활엽수(둥근 수관 여러 덩이)·침엽수·야자수(해안). 해안 맵은 지형 높이에 맞춰 심는다
-    const desert = def.theme === 'desert';
+    const desert = def.theme === 'desert', snowy = def.theme === 'snow';
     const trees = [], coastal = def.theme === 'coast', spacing = Math.max(2, Math.round((def.theme === 'city' ? 5 : def.theme === 'harbor' ? 7 : coastal ? 4 : desert ? 7 : 3) / density));
     for (let i = 0; i < N; i += spacing) for (const sd of [-1, 1]) {
         if (startZone(i) || bridge[i]) continue;
         const s = S[i], o = sd * (W / 2 + (def.theme === 'city' ? 5.2 : 10 + rand() * 3)), x = s.p.x + s.n.x * o, z = s.p.z + s.n.z * o;
         if (wet(x, z, 3) || !free(x, z, 1, 0)) continue;
-        if (desert && H(x, z) > 1) continue;
-        trees.push([x, z, def.theme === 'city' ? 0.6 + rand() * 0.25 : 0.8 + rand() * 0.6, coastal ? 'palm' : desert ? (rand() < 0.45 ? 'cactus' : 'shrub') : def.theme === 'river' ? (rand() < 0.7 ? 'round' : 'cone') : 'round']);
+        if ((desert || snowy) && H(x, z) > 1.5) continue;
+        if (inGal(i, 6)) continue;
+        trees.push([x, z, def.theme === 'city' ? 0.6 + rand() * 0.25 : 0.8 + rand() * 0.6, coastal ? 'palm' : desert ? (rand() < 0.45 ? 'cactus' : 'shrub') : snowy ? 'cone' : def.theme === 'river' ? (rand() < 0.7 ? 'round' : 'cone') : 'round']);
     }
-    const spread = coastal ? 520 : desert ? 420 : 150;
+    const spread = coastal ? 520 : desert ? 420 : snowy ? 380 : 150;
     for (let t = 0, want = Math.floor(def.trees * density); t < 6000 && want > 0; t++) {
         const x = bb.x0 - spread + rand() * (bb.x1 - bb.x0 + spread * 2), z = bb.z0 - spread + rand() * (bb.z1 - bb.z0 + spread * 2);
         if (near(x, z, 40).d < 30 || wet(x, z, 4) || !free(x, z, 2, 1)) continue;
         let type = def.theme === 'river' ? (rand() < 0.55 ? 'round' : 'cone') : def.theme === 'city' ? 'round' : 'cone';
+        if (snowy && near(x, z, 60).d < 34) continue;
         if (coastal) { const dc = coast(x) - z; if (dc < 24) continue; type = dc < 60 ? 'palm' : H(x, z) > 18 && rand() < 0.7 ? 'cone' : 'round'; }
         if (desert) { const h = H(x, z); if (h > 2.5 || Math.abs(H(x + 3, z) - h) > 1.2) continue; type = rand() < 0.35 ? 'cactus' : 'shrub'; }
+        if (snowy) { const h = H(x, z); if (h > 75 || Math.abs(H(x + 3, z) - h) > 2.2 || Math.abs(H(x, z + 3) - h) > 2.2) continue; type = 'cone'; }
         trees.push([x, z, 0.9 + rand() * 0.9, type]); want--;
     }
     trees.forEach((t) => { t[4] = H(t[0], t[1]); });
@@ -802,7 +1009,13 @@ export function buildTrack(def, density = 1) {
     const roundG = mergeGeometries([blob(2.1, 0, 4.2, 0), blob(1.6, 1.1, 5.3, 0.5), blob(1.5, -1, 5, -0.6), blob(1.2, 0.2, 6.2, -0.2)]);
     inst(roundG, crownM, round.length, (i, col) => { place(round[i], i); col(HSL(0.22 + rand() * 0.1, 0.42, 0.2 + rand() * 0.12)); }, true);
     const coneG = mergeGeometries([new THREE.ConeGeometry(1.8, 3.6, 8).translate(0, 3.2, 0), new THREE.ConeGeometry(1.4, 3.2, 8).translate(0, 5.1, 0), new THREE.ConeGeometry(1.0, 2.6, 8).translate(0, 6.8, 0), new THREE.ConeGeometry(0.6, 1.8, 8).translate(0, 8.2, 0)]);
-    inst(coneG, crownM, cone.length, (i, col) => { place(cone[i], i); col(HSL(0.3 + rand() * 0.06, 0.4, 0.15 + rand() * 0.08)); }, true);
+    inst(coneG, crownM, cone.length, (i, col) => { place(cone[i], i); col(snowy ? HSL(0.36 + rand() * 0.06, 0.35, 0.11 + rand() * 0.06) : HSL(0.3 + rand() * 0.06, 0.4, 0.15 + rand() * 0.08)); }, true);
+    if (snowy) {
+        // 침엽수 가지마다 쌓인 눈: 각 층의 윗부분을 조금 크게 덮는 흰 원뿔
+        const tiers = [[1.8, 3.6, 3.2], [1.4, 3.2, 5.1], [1.0, 2.6, 6.8], [0.6, 1.8, 8.2]];
+        const capG = mergeGeometries(tiers.map(([r, h, y]) => new THREE.ConeGeometry(r * 0.6, h * 0.52, 8).translate(0, y + h / 2 + 0.06 - h * 0.26, 0)));
+        inst(capG, new THREE.MeshStandardMaterial({ color: 0xf2f6fb, roughness: 0.8, envMapIntensity: 0.3 }), cone.length, (i) => place(cone[i], i));
+    }
     if (palms.length) {
         const PG = palmGeo(), palmM = new THREE.MeshStandardMaterial({ roughness: 0.85, side: THREE.DoubleSide, envMapIntensity: 0.3 });
         inst(PG.trunk, new THREE.MeshStandardMaterial({ color: 0x7a6248, roughness: 0.95 }), palms.length, (i) => place(palms[i], i), true);
@@ -895,6 +1108,7 @@ export function buildTrack(def, density = 1) {
             const nk = t.lamp ? 1.6 : 0.7; neonMats.forEach((m) => { m.color.setScalar(nk); });
             pools.forEach((m) => { m.visible = !!t.lamp; }); heads.forEach((m) => { m.visible = true; m.material.color.set(L.color).multiplyScalar(t.lamp ? 1.4 : 0.55); });
             nightOnly.forEach((o) => { o.visible = !!t.lamp; });
+            if (SNOW?.flake) SNOW.flake.setScalar(t.stars ? 0.55 : t.lamp ? 0.8 : 1);
         },
         update(time) { for (const a of anims) a(time); },
         // 충돌은 코스 경계(resolveWalls)로 처리하고, 바퀴 레이는 지면만 검사한다

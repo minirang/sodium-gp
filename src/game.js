@@ -6,7 +6,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { CamRig, CAM_MODES } from './systems/camera.js';
-import { store } from './store.js';
+import { store, save } from './store.js';
 import { CARS, TRACKS, AI_LEVELS, QUALITY, LAPS, COLORS, RIM_COLORS, SPOKES, TIMES } from './config.js';
 import { buildTrack } from './world/city.js';
 import { makeSky } from './world/sky.js';
@@ -104,7 +104,7 @@ export class Game {
 
     // 안개가 다 덮는 거리 너머는 아예 그리지 않는다 (카메라 far = 안개 끝). 하늘 구도 그 안에 들어오게 크기를 맞춘다
     updateFar() {
-        const f = this.q.fog * (['coast', 'desert'].includes(this.track?.def.theme) ? 1.35 : 1); // 탁 트인 맵은 더 멀리 보이게
+        const f = this.q.fog * (['coast', 'desert', 'snow'].includes(this.track?.def.theme) ? 1.35 : 1); // 탁 트인 맵은 더 멀리 보이게
         this.scene.fog.far = f; this.cam.far = f * 1.08 + 40; this.cam.updateProjectionMatrix();
         this.sky.mesh.scale.setScalar(Math.min(1, (this.cam.far * 0.92) / 1000));
     }
@@ -167,6 +167,7 @@ export class Game {
     clearPreview() { if (this.prev) { this.scene.remove(this.prev.group); this.prev.dispose(); this.prev = null; } }
 
     begin() {
+        this.newRace = this.newLap = false;
         this.clearTimers(); this.runId++;
         this.sound.init(); this.sound.volume(store.settings.master, store.settings.engine);
         show('#menu', false); show('#gfxTip', false); this.hud.show(true);
@@ -183,8 +184,8 @@ export class Game {
             let car, persona;
             if (k === 3) { car = new Car(w, this.scene, ps, L, pose, { cockpit: true, lights: true }); car.name = '나'; car.snd = ps.snd; this.player = car; persona = PERSONAS[4]; }
             else {
-                // AI 차량은 매번 무작위로 고른다 (무거운 Ferrari 모델은 최대 1대)
-                let pick; do { pick = CARS[Math.floor(rnd() * CARS.length)]; } while (pick.id === 'f458' && ferrari >= 1);
+                // AI 차량은 매번 무작위로 고른다 (Ferrari 모델은 최대 2대)
+                let pick; do { pick = CARS[Math.floor(rnd() * CARS.length)]; } while (pick.id === 'f458' && ferrari >= 2);
                 if (pick.id === 'f458') ferrari++;
                 persona = personas[a];
                 const look = { car: pick.id, color: colors[Math.floor(rnd() * colors.length)], rim: RIM_COLORS[Math.floor(rnd() * RIM_COLORS.length)], wheel: 0.36, spokes: SPOKES[Math.floor(rnd() * 3)] };
@@ -273,18 +274,30 @@ export class Game {
         if (c.lap > 1 && c.lap <= LAPS + 1) {
             const t = this.time - c.lapT, best = c.laps.length ? Math.min(...c.laps) : null;
             c.laps.push(t);
-            if (c === this.player) { this.sound.chime(); this.hud.flash(`LAP ${c.lap - 1}  ${fmt(t)}${best != null ? `  (${t < best ? '-' : '+'}${Math.abs(t - best).toFixed(2)})` : ''}`, best == null || t < best); }
+            if (c === this.player) {
+                this.sound.chime();
+                const rec = this.record('lap', t); if (rec) this.newLap = true;
+                this.hud.flash(`LAP ${c.lap - 1}  ${fmt(t)}${rec ? '  코스 신기록!' : best != null ? `  (${t < best ? '-' : '+'}${Math.abs(t - best).toFixed(2)})` : ''}`, rec || best == null || t < best);
+            }
         }
         c.lapT = this.time;
         if (c.lap > LAPS && !c.finished) {
             c.finished = true; c.finishT = this.time;
-            if (c === this.player) { this.mode = 'done'; this.later(() => this.results(), 2500); }
+            if (c === this.player) { this.newRace = this.record('race', c.finishT); this.mode = 'done'; this.later(() => this.results(), 2500); }
         }
+    }
+
+    // 코스 기록 갱신: 더 빠르면 저장하고 true
+    record(k, t) {
+        const id = store.track, r = (store.records[id] ??= {});
+        if (r[k] && r[k] <= t) return false;
+        r[k] = t; r[k + 'Car'] = this.player.look.car; save(); this.onRecord?.();
+        return true;
     }
 
     results() {
         if (this.mode !== 'done') return;
-        showResult(this.order.map((c) => ({ name: c.name, tag: c.tag, me: c === this.player, time: c.finished ? c.finishT : null, best: c.laps.length ? Math.min(...c.laps) : null, lap: Math.min(Math.max(c.lap, 1), LAPS) })), this.level.name);
+        showResult(this.order.map((c) => ({ name: c.name, tag: c.tag, me: c === this.player, time: c.finished ? c.finishT : null, best: c.laps.length ? Math.min(...c.laps) : null, lap: Math.min(Math.max(c.lap, 1), LAPS) })), this.level.name, { ...store.records[store.track], newRace: this.newRace, newLap: this.newLap });
     }
 
     frame() {
